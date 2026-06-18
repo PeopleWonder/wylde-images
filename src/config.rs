@@ -20,8 +20,19 @@ pub struct Config {
     pub ui_port: u16,
     /// Generate proxy timeout. `WYLDE_IMAGES_GENERATE_TIMEOUT_S`, default
     /// 600s — a ComfyUI roundtrip on a slow GPU (gateway parity).
+    ///
+    /// This is the **deadline treatment for the slow generate path**: the
+    /// HTTP analogue of the pipe's `call_with_deadline`. `images.generate`
+    /// proxies to ComfyUI over HTTP (`comfy::generate`), so the budget is a
+    /// `reqwest` timeout here, *not* a pipe deadline — the generate path
+    /// never speaks the named-pipe `call()` whose default `RESPONSE_TIMEOUT`
+    /// is 30s. It is deliberately far larger than [`Self::http_timeout`] so a
+    /// legitimately long generation is not cut off at the list-op budget.
+    /// (`defaults_are_sane` / `generate_budget_exceeds_default_http_timeout`
+    /// guard this invariant.)
     pub generate_timeout: Duration,
-    /// Default proxy timeout for list_models / list_loras. 30s.
+    /// Default proxy timeout for list_models / list_loras. 30s — these are
+    /// quick metadata reads, so they keep the short budget.
     pub http_timeout: Duration,
     /// Where the image library lives. `WYLDE_IMAGES_DATA_DIR`, else the
     /// gateway-era default `$WYLDE_ROOT/data/images`.
@@ -87,5 +98,27 @@ mod tests {
         assert!(cfg.ui_port > 0);
         assert!(cfg.generate_timeout.as_secs() > 0);
         assert!(cfg.library_dir.ends_with("images"));
+    }
+
+    /// The slow generate path must get a budget far longer than the default
+    /// 30s list-op / pipe `RESPONSE_TIMEOUT`, or a legitimate ComfyUI run on
+    /// a slow GPU would be cut off mid-generation. This is the HTTP-side
+    /// counterpart of the pipe's `call_with_deadline`; locking it here stops
+    /// a future default tweak from silently re-capping generation at 30s.
+    #[test]
+    fn generate_budget_exceeds_default_http_timeout() {
+        let cfg = Config::load();
+        assert!(
+            cfg.generate_timeout > cfg.http_timeout,
+            "generate budget ({:?}) must exceed the list-op budget ({:?})",
+            cfg.generate_timeout,
+            cfg.http_timeout
+        );
+        // Comfortably past the 30s pipe default, with headroom for a slow GPU.
+        assert!(
+            cfg.generate_timeout.as_secs() >= 300,
+            "generate budget should be minutes, got {}s",
+            cfg.generate_timeout.as_secs()
+        );
     }
 }
