@@ -1,0 +1,52 @@
+[package]
+name = "wylde-images"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+authors = ["Wylde User"]
+# GPL-3.0-or-later: this service is carved out of (and links) the GPLv3
+# Wylde Core `wylde-shared` crate, so it inherits the copyleft. The
+# verbatim license text ships beside this file as LICENSE.
+license = "GPL-3.0-or-later"
+description = "Standalone Wylde image service — ComfyUI generate proxy + on-disk gallery library, action-verb pipe + loopback iframe UI."
+
+# Standalone workspace root: this repo lives inside the (git-ignored)
+# Wylde-release/Services/ bucket but is its OWN git repo and its OWN
+# Cargo workspace, so its deps never enter Core's lock files. The empty
+# table stops cargo from walking up and absorbing it into another tree.
+[workspace]
+
+[[bin]]
+name = "wylde-images"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# Core's shared IPC/manifest/logging crate, by path. The dependency
+# points INTO Core's source tree — that is the service depending on
+# Core, never the reverse, so Core's removability is unaffected (move
+# this whole folder away and Core still builds).
+wylde-shared = { path = "../../rust/crates/wylde-shared" }
+
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+anyhow = "1"
+
+# HTTP framework for the loopback gallery UI server (the iframe target).
+axum = { version = "0.7", features = ["macros"] }
+tower = "0.5"
+
+# Outbound HTTP client for the ComfyUI generate/list proxy.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Base64 for the `images.library.get` action's inline `data_b64` (pipe
+# consumers want bytes inline, matching the gateway route it replaces).
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

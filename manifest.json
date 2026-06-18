@@ -1,0 +1,7 @@
+{
+  "name": "wylde-images",
+  "description": "Image generation (ComfyUI proxy) + on-disk gallery library. Removable sibling Service — Core works with or without it.",
+  "tier": "standard",
+  "enabled": true,
+  "pipe": "wylde-images"
+}
