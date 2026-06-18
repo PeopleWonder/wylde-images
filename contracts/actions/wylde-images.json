@@ -1,0 +1,38 @@
+{
+  "service": "wylde-images",
+  "actions": [
+    "images.generate",
+    "images.library.list",
+    "images.library.get",
+    "images.library.delete",
+    "images.models.list",
+    "images.loras.list"
+  ],
+  "details": {
+    "images.generate": {
+      "doc": "Proxy a generate request to the ComfyUI image-gen service (POST /generate). Payload is forwarded verbatim. Reply: upstream body.",
+      "handler_module": "wylde_images::service"
+    },
+    "images.library.list": {
+      "doc": "List saved images newest-first. Reply: {images:[{id, filename, size_bytes, created_at, metadata}]}.",
+      "handler_module": "wylde_images::service"
+    },
+    "images.library.get": {
+      "doc": "One image inline. Payload: {id}. Reply: {id, filename, mime, data_b64, metadata}; 404 not_found.",
+      "handler_module": "wylde_images::service"
+    },
+    "images.library.delete": {
+      "doc": "Delete every file matching <id>.*. Payload: {id}. Reply: {deleted:[...]}; 404 not_found when nothing matched.",
+      "handler_module": "wylde_images::service"
+    },
+    "images.models.list": {
+      "doc": "ComfyUI GET /list_models passthrough.",
+      "handler_module": "wylde_images::service"
+    },
+    "images.loras.list": {
+      "doc": "ComfyUI GET /list_loras passthrough.",
+      "handler_module": "wylde_images::service"
+    }
+  },
+  "note": "Declared copy. The authoritative contract is re-written to <WYLDE_ROOT>/data/contracts/actions/wylde-images.json from the live registry at every boot."
+}

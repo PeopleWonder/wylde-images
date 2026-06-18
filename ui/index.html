@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<!--
+  wylde-images gallery — served on 127.0.0.1 by the wylde-images service,
+  surfaced in the Wylde GUI as an iframe (Extensions/wylde-images stub).
+  GPL-3.0-or-later. Replicates the native gpui Images panel's UX:
+  generate bar (Stop = detach-not-abort), grid, metadata pane, inline
+  arm/confirm delete, local date/model filters, 30s auto-refresh.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>wylde-images</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1b1e24; --panel2: #21252c; --line: #2c313a;
+    --fg: #e8eaed; --muted: #9aa3b2; --accent: #5b8cff; --accent-dim: #2b3a63;
+    --danger: #ff6b6b; --danger-dim: #4a2630; --ok: #57d9a3;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system,
+    "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; background: none;
+    border: 1px solid var(--line); border-radius: 7px; padding: 6px 11px; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: default; }
+  button:disabled:hover { border-color: var(--line); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  .hidden { display: none !important; }
+
+  header {
+    padding: 14px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+
+  #error { margin: 12px 18px 0; padding: 9px 12px; border: 1px solid var(--danger);
+    background: var(--danger-dim); border-radius: 8px; color: #ffd9d9; }
+
+  section.bar { padding: 14px 18px 10px; border-bottom: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 9px; }
+  #prompt { width: 100%; resize: vertical; min-height: 46px; background: var(--panel);
+    color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px;
+    font: inherit; }
+  .pill { background: var(--panel); }
+  .pill.active { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
+  .notice { font-size: 12px; }
+  .notice.warn { color: #ffd58a; }
+  .notice.err { color: var(--danger); }
+  .notice.ok { color: var(--ok); }
+  .gen-btn { min-width: 92px; text-align: center; }
+  .gen-btn.go { border-color: var(--accent); color: #fff; background: var(--accent-dim); }
+
+  section.filters { padding: 10px 18px; border-bottom: 1px solid var(--line);
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .menu { position: relative; }
+  .menu-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0;
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+    min-width: 180px; padding: 4px; box-shadow: 0 8px 24px #0008; }
+  .menu-list button { display: block; width: 100%; text-align: left; border: none;
+    border-radius: 6px; }
+  .menu-list button:hover { background: var(--accent-dim); }
+
+  main { flex: 1; display: flex; min-height: 0; }
+  #gallery { flex: 1; overflow: auto; padding: 16px 18px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px; align-content: start; }
+  .tile { border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+    background: var(--panel); cursor: pointer; display: flex; flex-direction: column; }
+  .tile.sel { border-color: var(--accent); }
+  .tile .thumb { aspect-ratio: 1 / 1; width: 100%; object-fit: cover; background: #0e1014; display: block; }
+  .tile .cap { padding: 7px 9px; font-size: 11px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .placeholder { color: var(--muted); padding: 40px 0; grid-column: 1 / -1; text-align: center; }
+
+  aside { width: 320px; border-left: 1px solid var(--line); overflow: auto;
+    padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  aside .preview { width: 100%; border-radius: 10px; border: 1px solid var(--line);
+    background: #0e1014; }
+  .meta-row { display: flex; gap: 8px; font-size: 12px; }
+  .meta-row .k { color: var(--muted); min-width: 64px; }
+  .meta-row .v { word-break: break-word; }
+  .del-armed { border: 1px solid var(--danger); background: var(--danger-dim);
+    border-radius: 8px; padding: 9px; display: flex; flex-direction: column; gap: 8px; }
+  .x { border: none; font-size: 16px; line-height: 1; padding: 2px 8px; }
+  footer { padding: 8px 18px; border-top: 1px solid var(--line); color: var(--muted);
+    font-size: 12px; display: flex; gap: 12px; align-items: center; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Images</h1>
+    <span class="muted">ComfyUI library + generate-new bar</span>
+    <span class="grow"></span>
+    <button id="refresh">Refresh</button>
+  </header>
+
+  <div id="error" class="hidden"></div>
+
+  <section class="bar">
+    <textarea id="prompt" placeholder="Describe an image to generate  ·  Ctrl+Enter to submit"></textarea>
+    <div class="row">
+      <div class="menu" id="genModelMenu">
+        <button class="pill" id="genModelBtn">model · default</button>
+      </div>
+      <span class="grow"></span>
+      <span id="genNotice" class="notice"></span>
+      <button class="gen-btn go" id="genBtn">Generate</button>
+    </div>
+  </section>
+
+  <section class="filters">
+    <button class="pill active" data-date="all">All time</button>
+    <button class="pill" data-date="week">This week</button>
+    <button class="pill" data-date="month">This month</button>
+    <span style="width:8px"></span>
+    <div class="menu" id="modelFilterMenu">
+      <button class="pill" id="modelFilterBtn">model · all</button>
+    </div>
+  </section>
+
+  <main>
+    <div id="gallery"><div class="placeholder">Reading the image library…</div></div>
+    <aside id="meta" class="hidden"></aside>
+  </main>
+
+  <footer><span id="count"></span></footer>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const REFRESH_MS = 30000;
+
+const state = {
+  library: [], models: [], selectedId: null,
+  dateFilter: "all", modelFilter: null, selectedModel: null,
+  generateRunning: false, generateDetached: false,
+  lastError: null, generateError: null, generateLastId: null,
+  confirmDelete: null, openMenu: null,
+};
+
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) { opts.headers["content-type"] = "application/json"; opts.body = JSON.stringify(body); }
+  const r = await fetch(path, opts);
+  let j = null; try { j = await r.json(); } catch (_) {}
+  if (!r.ok) {
+    const msg = (j && j.error && j.error.message) || ("HTTP " + r.status);
+    throw new Error(msg);
+  }
+  return j;
+}
+
+async function fetchLibrary() {
+  try {
+    const j = await api("GET", "/api/library");
+    state.library = (j && j.images) || [];
+    state.lastError = null;
+  } catch (e) { state.lastError = "gateway: " + e.message; }
+  render();
+}
+
+async function fetchModels() {
+  try {
+    const j = await api("GET", "/api/models");
+    const d = (j && j.data) || j || {};
+    let list = Array.isArray(d) ? d : (d.models || []);
+    state.models = list.map((m) => (typeof m === "string" ? m : (m && (m.name || m.model)))).filter(Boolean);
+    if (!state.selectedModel && state.models.length) state.selectedModel = state.models[0];
+  } catch (_) { /* model list is best-effort */ }
+  render();
+}
+
+function allModels() {
+  const set = new Set(state.models);
+  for (const e of state.library) { const m = e.metadata && e.metadata.model; if (m) set.add(m); }
+  return [...set];
+}
+
+function matchesDate(created) {
+  if (state.dateFilter === "all") return true;
+  const now = Date.now() / 1000;
+  const span = state.dateFilter === "week" ? 7 * 86400 : 30 * 86400;
+  return (now - (created || 0)) <= span;
+}
+
+function visibleRows() {
+  return state.library.filter((e) => {
+    if (!matchesDate(e.created_at)) return false;
+    if (state.modelFilter) { const m = e.metadata && e.metadata.model; if (m !== state.modelFilter) return false; }
+    return true;
+  });
+}
+
+async function submitGenerate() {
+  const text = $("#prompt").value.trim();
+  if (!text || state.generateRunning) return;
+  state.generateRunning = true; state.generateError = null;
+  state.generateLastId = null; state.generateDetached = false;
+  $("#prompt").value = "";
+  render();
+  const req = { prompt: text };
+  if (state.selectedModel) req.model = state.selectedModel;
+  try {
+    // NOTE: deliberately NO AbortController — Stop detaches the UI, it
+    // does not abort the request. A ComfyUI job can't be cancelled
+    // mid-run; aborting here would only desync the UI from the GPU job.
+    const j = await api("POST", "/api/generate", req);
+    const d = (j && j.data) || {};
+    state.generateLastId = d.id || d.image_id || d.img_id || null;
+    fetchLibrary();
+  } catch (e) {
+    state.generateError = e.message;
+  } finally {
+    state.generateRunning = false; state.generateDetached = false;
+    render();
+  }
+}
+
+function stopGenerate() {
+  if (!state.generateRunning || state.generateDetached) return;
+  state.generateDetached = true; // honest "finishing…" — job keeps running
+  render();
+}
+
+async function deleteImage(id) {
+  try {
+    await api("DELETE", "/api/library/" + encodeURIComponent(id));
+    state.library = state.library.filter((e) => e.id !== id);
+    if (state.selectedId === id) state.selectedId = null;
+    state.confirmDelete = null;
+  } catch (e) { state.lastError = "delete: " + e.message; }
+  render();
+}
+
+function human(bytes) {
+  if (!bytes) return "0 B";
+  const u = ["B", "KB", "MB", "GB"]; let i = 0, n = bytes;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return n.toFixed(i ? 1 : 0) + " " + u[i];
+}
+function rel(epoch) {
+  if (!epoch) return "—";
+  const s = Date.now() / 1000 - epoch;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + "m ago";
+  if (s < 86400) return Math.floor(s / 3600) + "h ago";
+  if (s < 2592000) return Math.floor(s / 86400) + "d ago";
+  return Math.floor(s / 2592000) + "mo ago";
+}
+function caption(e) {
+  const p = e.metadata && e.metadata.prompt;
+  return (p || e.filename || e.id || "").slice(0, 40);
+}
+
+function render() {
+  // error strip
+  const err = $("#error");
+  if (state.lastError) { err.textContent = state.lastError; err.classList.remove("hidden"); }
+  else err.classList.add("hidden");
+
+  // generate bar
+  const gb = $("#genBtn");
+  gb.classList.remove("go");
+  if (state.generateDetached) { gb.textContent = "Finishing…"; gb.disabled = true; }
+  else if (state.generateRunning) { gb.textContent = "Stop"; gb.disabled = false; }
+  else { gb.textContent = "Generate"; gb.disabled = false; gb.classList.add("go"); }
+
+  const gn = $("#genNotice"); gn.className = "notice";
+  if (state.generateDetached) { gn.textContent = "Can't cancel a ComfyUI job mid-run — it's finishing in the background, then it'll appear in the library."; gn.classList.add("warn"); }
+  else if (state.generateRunning) { gn.textContent = "Generation in flight — the ComfyUI proxy may take up to 10 min on a slow GPU."; gn.classList.add("warn"); }
+  else if (state.generateError) { gn.textContent = "Generate failed · " + state.generateError; gn.classList.add("err"); }
+  else if (state.generateLastId) { gn.textContent = "Last generated · " + state.generateLastId + " (library refreshed)"; gn.classList.add("ok"); }
+  else gn.textContent = "";
+
+  $("#genModelBtn").textContent = "model · " + (state.selectedModel || "default");
+  $("#modelFilterBtn").textContent = "model · " + (state.modelFilter || "all");
+  $("#modelFilterBtn").classList.toggle("active", !!state.modelFilter);
+
+  // date chips
+  document.querySelectorAll("[data-date]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.date === state.dateFilter));
+
+  // gallery
+  const g = $("#gallery"); g.innerHTML = "";
+  const rows = visibleRows();
+  if (!state.library.length && !state.lastError && !loaded) {
+    g.innerHTML = '<div class="placeholder">Reading the image library…</div>';
+  } else if (!rows.length) {
+    g.innerHTML = '<div class="placeholder">No images match these filters yet.</div>';
+  } else {
+    for (const e of rows) {
+      const tile = document.createElement("div");
+      tile.className = "tile" + (state.selectedId === e.id ? " sel" : "");
+      tile.onclick = () => { state.selectedId = state.selectedId === e.id ? null : e.id; state.confirmDelete = null; render(); };
+      const img = document.createElement("img");
+      img.className = "thumb"; img.loading = "lazy";
+      img.src = "/media/" + encodeURIComponent(e.id);
+      const cap = document.createElement("div");
+      cap.className = "cap"; cap.textContent = caption(e);
+      tile.append(img, cap); g.append(tile);
+    }
+  }
+
+  // footer
+  $("#count").textContent = rows.length + " of " + state.library.length + " shown";
+
+  renderMeta();
+  renderMenus();
+}
+
+function renderMeta() {
+  const aside = $("#meta");
+  const e = state.library.find((x) => x.id === state.selectedId);
+  if (!e) { aside.classList.add("hidden"); aside.innerHTML = ""; return; }
+  aside.classList.remove("hidden");
+  const m = e.metadata || {};
+  const rows = [];
+  rows.push(metaRow("Prompt", m.prompt || "(no prompt recorded)"));
+  if (m.model) rows.push(metaRow("Model", m.model));
+  if (m.seed !== undefined) rows.push(metaRow("Seed", String(m.seed)));
+  if (m.width && m.height) rows.push(metaRow("Size", m.width + "×" + m.height));
+  rows.push(metaRow("File", human(e.size_bytes)));
+  rows.push(metaRow("Created", rel(e.created_at)));
+  rows.push(metaRow("Source", m.source || "generated"));
+
+  const del = state.confirmDelete === e.id
+    ? '<div class="del-armed"><span>Delete this image permanently?</span><div class="row"><button id="delYes" style="border-color:var(--danger)">Yes, delete</button><button id="delNo">Cancel</button></div></div>'
+    : '<button id="delArm" style="border-color:var(--danger)">Delete</button>';
+
+  aside.innerHTML =
+    '<div class="row"><strong class="grow" style="word-break:break-word">' + escapeHtml(e.filename || e.id) + '</strong>'
+    + '<button class="x" id="metaClose">×</button></div>'
+    + '<img class="preview" src="/media/' + encodeURIComponent(e.id) + '" />'
+    + rows.join("") + del;
+
+  $("#metaClose").onclick = () => { state.selectedId = null; state.confirmDelete = null; render(); };
+  if (state.confirmDelete === e.id) {
+    $("#delYes").onclick = () => deleteImage(e.id);
+    $("#delNo").onclick = () => { state.confirmDelete = null; render(); };
+  } else {
+    $("#delArm").onclick = () => { state.confirmDelete = e.id; render(); };
+  }
+}
+function metaRow(k, v) {
+  return '<div class="meta-row"><span class="k">' + k + '</span><span class="v">' + escapeHtml(String(v)) + '</span></div>';
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function renderMenus() {
+  // close any previously-open menu list
+  document.querySelectorAll(".menu-list").forEach((n) => n.remove());
+  if (state.openMenu === "genModel") openMenuList("#genModelMenu", ["(default)"].concat(state.models), (v) => {
+    state.selectedModel = v === "(default)" ? null : v; state.openMenu = null; render();
+  });
+  if (state.openMenu === "modelFilter") openMenuList("#modelFilterMenu", ["All models"].concat(allModels()), (v) => {
+    state.modelFilter = v === "All models" ? null : v; state.openMenu = null; render();
+  });
+}
+function openMenuList(anchorSel, items, onPick) {
+  const anchor = $(anchorSel);
+  const list = document.createElement("div"); list.className = "menu-list";
+  if (items.length <= 1) {
+    const e = document.createElement("div"); e.className = "muted"; e.style.padding = "6px 9px";
+    e.textContent = "No models known yet"; list.append(e);
+  }
+  for (const it of items) {
+    const b = document.createElement("button"); b.textContent = it;
+    b.onclick = (ev) => { ev.stopPropagation(); onPick(it); };
+    list.append(b);
+  }
+  anchor.append(list);
+}
+
+// events
+$("#refresh").onclick = () => fetchLibrary();
+$("#genBtn").onclick = () => { state.generateRunning ? stopGenerate() : submitGenerate(); };
+$("#prompt").addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); submitGenerate(); }
+});
+$("#genModelBtn").onclick = (ev) => { ev.stopPropagation(); state.openMenu = state.openMenu === "genModel" ? null : "genModel"; render(); };
+$("#modelFilterBtn").onclick = (ev) => { ev.stopPropagation(); state.openMenu = state.openMenu === "modelFilter" ? null : "modelFilter"; render(); };
+document.querySelectorAll("[data-date]").forEach((b) =>
+  b.onclick = () => { state.dateFilter = b.dataset.date; render(); });
+document.addEventListener("click", () => { if (state.openMenu) { state.openMenu = null; render(); } });
+
+let loaded = false;
+async function boot() {
+  await Promise.all([fetchLibrary(), fetchModels()]);
+  loaded = true; render();
+  setInterval(fetchLibrary, REFRESH_MS);
+}
+boot();
+</script>
+</body>
+</html>
