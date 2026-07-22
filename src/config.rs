@@ -90,14 +90,83 @@ fn env_parse<T: std::str::FromStr>(name: &str, default: T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Every env var `Config::load` / `resolve_library_dir` consult. The
+    /// sandbox clears all of them so a call reads the *compiled-in* defaults,
+    /// never whatever the host happens to export.
+    const CONFIG_ENV_VARS: &[&str] = &[
+        "WYLDE_IMAGES_COMFY_URL",
+        "IMAGE_GEN_URL",
+        "WYLDE_IMAGES_UI_PORT",
+        "WYLDE_IMAGES_GENERATE_TIMEOUT_S",
+        "WYLDE_IMAGES_HTTP_TIMEOUT_S",
+        "WYLDE_IMAGES_DATA_DIR",
+        "WYLDE_ROOT",
+    ];
+
+    /// Serialises env mutation across tests — `set_var`/`remove_var` touch
+    /// process-global state, and `cargo test` runs cases on parallel threads.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// RAII env sandbox: on construction it clears every var in
+    /// [`CONFIG_ENV_VARS`] under a serial lock; on drop it restores each to
+    /// its prior value (present or absent). This mirrors `wylde-harness`'s
+    /// `model_registry` `Sandbox` — the repo's blessed hermetic-env pattern —
+    /// so `defaults_are_sane` / `generate_budget_exceeds_default_http_timeout`
+    /// assert facts of the code's defaults, not of the machine running them
+    /// (self-collision #80/#224).
+    struct EnvSandbox {
+        _guard: MutexGuard<'static, ()>,
+        prior: Vec<(&'static str, Option<OsString>)>,
+    }
+
+    impl EnvSandbox {
+        fn new() -> Self {
+            let guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            let prior = CONFIG_ENV_VARS
+                .iter()
+                .map(|&k| {
+                    let was = std::env::var_os(k);
+                    std::env::remove_var(k);
+                    (k, was)
+                })
+                .collect();
+            Self {
+                _guard: guard,
+                prior,
+            }
+        }
+    }
+
+    impl Drop for EnvSandbox {
+        fn drop(&mut self) {
+            for (k, was) in self.prior.drain(..) {
+                match was {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
 
     #[test]
     fn defaults_are_sane() {
+        let _env = EnvSandbox::new();
         let cfg = Config::load();
+        // Explicit compiled-in defaults, deterministic regardless of host env.
+        assert_eq!(cfg.comfy_url, "http://127.0.0.1:8014");
         assert!(!cfg.comfy_url.ends_with('/'));
-        assert!(cfg.ui_port > 0);
-        assert!(cfg.generate_timeout.as_secs() > 0);
+        assert_eq!(cfg.ui_port, 8015);
+        assert_eq!(cfg.generate_timeout, Duration::from_secs(600));
+        assert_eq!(cfg.http_timeout, Duration::from_secs(30));
+        // WYLDE_ROOT cleared → the gateway-era `./data/images` fallback.
         assert!(cfg.library_dir.ends_with("images"));
+        assert_eq!(
+            cfg.library_dir,
+            PathBuf::from(".").join("data").join("images")
+        );
     }
 
     /// The slow generate path must get a budget far longer than the default
@@ -107,6 +176,7 @@ mod tests {
     /// a future default tweak from silently re-capping generation at 30s.
     #[test]
     fn generate_budget_exceeds_default_http_timeout() {
+        let _env = EnvSandbox::new();
         let cfg = Config::load();
         assert!(
             cfg.generate_timeout > cfg.http_timeout,
