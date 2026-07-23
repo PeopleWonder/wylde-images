@@ -3,5 +3,6 @@
   "description": "Image generation (ComfyUI proxy) + on-disk gallery library. Removable sibling Service — Core works with or without it.",
   "tier": "standard",
   "enabled": true,
-  "pipe": "wylde-images"
+  "pipe": "wylde-images",
+  "min_core": "0.1.0"
 }
