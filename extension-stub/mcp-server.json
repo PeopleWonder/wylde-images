@@ -1,0 +1,17 @@
+{
+  "name": "wylde-images",
+  "description": "Images gallery UI (iframe) for the wylde-images Service. Panel-only stub — the service runs in the Services/ bucket; this just surfaces its loopback gallery in the GUI's Tools tab.",
+  "version": "1.0",
+  "transport": "none",
+  "ui_panels": [
+    {
+      "id": "images",
+      "title": "Images",
+      "icon": "image",
+      "source": {
+        "kind": "iframe",
+        "url": "http://127.0.0.1:8015"
+      }
+    }
+  ]
+}
